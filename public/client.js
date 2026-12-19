@@ -18,8 +18,8 @@ const CHORDS = [[130.81, 196.0, 246.94], [110.0, 164.81, 261.63],
                 [87.31, 174.61, 220.0], [98.0, 196.0, 246.94]];
 const BATTLE_BASS = [110, 110, 110, 130.81, 110, 110, 164.81, 146.83,
                      87.31, 87.31, 87.31, 110, 98, 98, 123.47, 146.83];
-const BATTLE_ARP = [440, 523.25, 659.25, 523.25, 440, 523.25, 659.25, 880,
-                    698.46, 659.25, 523.25, 440, 493.88, 587.33, 659.25, 783.99];
+const BATTLE_ARP = [220, 261.63, 329.63, 261.63, 220, 261.63, 329.63, 440,
+                    349.23, 329.63, 261.63, 220, 246.94, 293.66, 329.63, 392.0];
 const AWARD_MELODY = [523.25, 659.25, 783.99, 1046.5, null, 783.99, 1046.5, null,
                       880, 1046.5, 1318.5, 1046.5, 783.99, 659.25, 783.99, null];
 const AWARD_CHORDS = [[261.63, 329.63, 392.0], [349.23, 440.0, 523.25],
@@ -63,8 +63,8 @@ function playHat(open = false) {
   const data = buffer.getChannelData(0);
   for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
   const src = audioCtx.createBufferSource(); src.buffer = buffer;
-  const filter = audioCtx.createBiquadFilter(); filter.type = "highpass"; filter.frequency.value = 7000;
-  const g = audioCtx.createGain(); g.gain.value = 0.05;
+  const filter = audioCtx.createBiquadFilter(); filter.type = "highpass"; filter.frequency.value = 4500;
+  const g = audioCtx.createGain(); g.gain.value = 0.022;
   src.connect(filter).connect(g).connect(masterGain);
   src.start(t);
 }
@@ -90,8 +90,8 @@ function scheduleStep() {
     const s = noteStep % 16;
     if (s % 4 === 0) playKick();
     if (s % 4 === 2) playHat(s === 14);
-    playTone(BATTLE_BASS[s], 0.22, 0.11, "sawtooth");
-    playTone(BATTLE_ARP[s], 0.24, 0.038, "square");
+    playTone(BATTLE_BASS[s], 0.22, 0.13, "triangle");
+    playTone(BATTLE_ARP[s], 0.24, 0.055, "sine");
     if (s % 8 === 0) playTone(BATTLE_BASS[s] * 2, 0.5, 0.05, "triangle");
   } else if (musicMode === "award") {
     const s = noteStep % 16;
