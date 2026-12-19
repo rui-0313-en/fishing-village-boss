@@ -4,16 +4,35 @@ const FINAL_ANIMATION_MS = 14000;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-/* ---------- 背景音樂（Web Audio 合成：海浪聲 + 輕柔琶音，不需外部音檔） ---------- */
+/* ---------- 背景音樂（只有老師端有音樂，學生端完全沒有） ----------
+   Web Audio 合成，不需外部音檔。三種模式：
+   calm  登入／等待／結算：原本的海浪聲 + 輕柔琶音（不變）
+   battle 捕魚回合：快速鼓點 + 小調琶音，激昂有競爭感
+   award 結束頒獎：大調號角式旋律，恭喜得獎的感覺 */
 let audioCtx = null, masterGain = null, musicTimer = null, musicOn = false, noteStep = 0, noiseNodes = [];
+let musicMode = "calm", oceanGainNode = null;
 const MELODY = [261.63, 329.63, 392.0, 493.88, 440.0, 392.0, 329.63, 293.66,
                 349.23, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 246.94];
 const CHORDS = [[130.81, 196.0, 246.94], [110.0, 164.81, 261.63],
                 [87.31, 174.61, 220.0], [98.0, 196.0, 246.94]];
+const BATTLE_BASS = [110, 110, 110, 130.81, 110, 110, 164.81, 146.83,
+                     87.31, 87.31, 87.31, 110, 98, 98, 123.47, 146.83];
+const BATTLE_ARP = [440, 523.25, 659.25, 523.25, 440, 523.25, 659.25, 880,
+                    698.46, 659.25, 523.25, 440, 493.88, 587.33, 659.25, 783.99];
+const AWARD_MELODY = [523.25, 659.25, 783.99, 1046.5, null, 783.99, 1046.5, null,
+                      880, 1046.5, 1318.5, 1046.5, 783.99, 659.25, 783.99, null];
+const AWARD_CHORDS = [[261.63, 329.63, 392.0], [349.23, 440.0, 523.25],
+                      [392.0, 493.88, 587.33], [261.63, 329.63, 392.0]];
+const MUSIC_TEMPO = { calm: 480, battle: 220, award: 420 };
+const OCEAN_GAIN = { calm: 0.05, battle: 0.018, award: 0.012 };
 
 function updateMusicBtn() {
   const b = $("musicBtn");
-  if (b) b.textContent = musicOn ? "🔊 背景音樂：開" : "🔇 背景音樂：關";
+  if (!b) return;
+  // 只有老師端（或登入畫面選了「老師建立房間」）才顯示音樂按鈕；學生端完全沒有
+  const hostTabActive = document.querySelector('[data-tab="host"]')?.classList.contains("active");
+  b.style.display = (role === "host" || (!role && hostTabActive)) ? "" : "none";
+  b.textContent = musicOn ? "🔊 背景音樂：開" : "🔇 背景音樂：關";
 }
 function playTone(freq, dur, vol, type = "sine") {
   const t = audioCtx.currentTime;
@@ -25,6 +44,29 @@ function playTone(freq, dur, vol, type = "sine") {
   osc.connect(g).connect(masterGain);
   osc.start(t); osc.stop(t + dur + 0.1);
 }
+function playKick() {
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(150, t);
+  osc.frequency.exponentialRampToValueAtTime(48, t + 0.16);
+  g.gain.setValueAtTime(0.22, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+  osc.connect(g).connect(masterGain);
+  osc.start(t); osc.stop(t + 0.25);
+}
+function playHat(open = false) {
+  const t = audioCtx.currentTime, dur = open ? 0.18 : 0.05;
+  const len = Math.floor(audioCtx.sampleRate * dur);
+  const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = audioCtx.createBufferSource(); src.buffer = buffer;
+  const filter = audioCtx.createBiquadFilter(); filter.type = "highpass"; filter.frequency.value = 7000;
+  const g = audioCtx.createGain(); g.gain.value = 0.05;
+  src.connect(filter).connect(g).connect(masterGain);
+  src.start(t);
+}
 function startOcean() {
   const len = audioCtx.sampleRate * 2;
   const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
@@ -33,7 +75,8 @@ function startOcean() {
   for (let i = 0; i < len; i++) { const white = Math.random() * 2 - 1; last = (last + 0.02 * white) / 1.02; data[i] = last * 3.2; }
   const src = audioCtx.createBufferSource(); src.buffer = buffer; src.loop = true;
   const filter = audioCtx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 420;
-  const g = audioCtx.createGain(); g.gain.value = 0.05;
+  const g = audioCtx.createGain(); g.gain.value = OCEAN_GAIN[musicMode];
+  oceanGainNode = g;
   const lfo = audioCtx.createOscillator(); lfo.frequency.value = 0.09;
   const lfoGain = audioCtx.createGain(); lfoGain.gain.value = 0.028;
   lfo.connect(lfoGain).connect(g.gain);
@@ -42,11 +85,50 @@ function startOcean() {
   noiseNodes = [src, lfo];
 }
 function scheduleStep() {
-  if (noteStep % 8 === 0) {
-    CHORDS[(noteStep / 8) % CHORDS.length].forEach(f => playTone(f, 4.2, 0.035, "triangle"));
+  if (musicMode === "battle") {
+    const s = noteStep % 16;
+    if (s % 4 === 0) playKick();
+    if (s % 4 === 2) playHat(s === 14);
+    playTone(BATTLE_BASS[s], 0.22, 0.11, "sawtooth");
+    playTone(BATTLE_ARP[s], 0.24, 0.038, "square");
+    if (s % 8 === 0) playTone(BATTLE_BASS[s] * 2, 0.5, 0.05, "triangle");
+  } else if (musicMode === "award") {
+    const s = noteStep % 16;
+    if (s % 4 === 0) {
+      AWARD_CHORDS[(s / 4) % AWARD_CHORDS.length].forEach(f => playTone(f, 1.9, 0.045, "triangle"));
+      playKick();
+    }
+    const note = AWARD_MELODY[s];
+    if (note) { playTone(note, 0.65, 0.07, "triangle"); playTone(note * 2, 0.4, 0.018, "sine"); }
+  } else {
+    if (noteStep % 8 === 0) {
+      CHORDS[(noteStep / 8) % CHORDS.length].forEach(f => playTone(f, 4.2, 0.035, "triangle"));
+    }
+    playTone(MELODY[noteStep % MELODY.length], 1.1, 0.055, "sine");
   }
-  playTone(MELODY[noteStep % MELODY.length], 1.1, 0.055, "sine");
   noteStep++;
+}
+function setMusicMode(mode) {
+  if (musicMode === mode) return;
+  musicMode = mode;
+  noteStep = 0;
+  if (oceanGainNode) oceanGainNode.gain.value = OCEAN_GAIN[mode];
+  if (musicOn) {
+    clearInterval(musicTimer);
+    scheduleStep();
+    musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[mode]);
+  }
+}
+/* 依遊戲狀態切換老師端音樂：捕魚回合激昂、結束頒獎、其餘維持原本輕音樂 */
+function syncMusicWithState() {
+  if (role !== "host") {
+    if (musicOn) stopMusic();
+    return;
+  }
+  if (!state) return setMusicMode("calm");
+  if (state.status === "playing") setMusicMode("battle");
+  else if (state.status === "finished") setMusicMode("award");
+  else setMusicMode("calm");
 }
 function startMusic(manual = false) {
   if (musicOn) return;
@@ -60,7 +142,7 @@ function startMusic(manual = false) {
     audioCtx.resume();
     startOcean();
     scheduleStep();
-    musicTimer = setInterval(scheduleStep, 480);
+    musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[musicMode]);
     musicOn = true;
     if (manual) localStorage.setItem("fishMusic", "on");
   } catch (e) { /* 裝置不支援時靜默略過 */ }
@@ -69,16 +151,18 @@ function startMusic(manual = false) {
 function stopMusic(manual = false) {
   clearInterval(musicTimer); musicTimer = null;
   noiseNodes.forEach(n => { try { n.stop(); } catch (e) {} });
-  noiseNodes = [];
+  noiseNodes = []; oceanGainNode = null;
   if (audioCtx) audioCtx.suspend();
   musicOn = false;
   if (manual) localStorage.setItem("fishMusic", "off");
   updateMusicBtn();
 }
 $("musicBtn").onclick = () => musicOn ? stopMusic(true) : startMusic(true);
-// 曾經手動開啟音樂的裝置，下次點畫面時自動恢復（瀏覽器規定要有使用者操作才能播聲音）
+// 老師端曾經開啟音樂時，點畫面自動恢復（瀏覽器規定要有使用者操作才能播聲音）；學生端永遠不播
 document.addEventListener("pointerdown", () => {
-  if (!musicOn && localStorage.getItem("fishMusic") === "on") startMusic();
+  if (role === "player") return;
+  const hostTabActive = document.querySelector('[data-tab="host"]')?.classList.contains("active");
+  if (!musicOn && localStorage.getItem("fishMusic") === "on" && (role === "host" || hostTabActive)) startMusic();
 });
 updateMusicBtn();
 
@@ -87,16 +171,26 @@ document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("active", x === b));
   $("joinForm").hidden = b.dataset.tab !== "join";
   $("hostForm").hidden = b.dataset.tab !== "host";
+  if (!role) {
+    // 登入畫面：選老師才有原本的輕音樂，選學生就停掉
+    if (b.dataset.tab === "host") {
+      setMusicMode("calm");
+      if (!musicOn && localStorage.getItem("fishMusic") === "on") startMusic();
+    } else if (musicOn) stopMusic();
+  }
+  updateMusicBtn();
 });
 function err(t) { $("error").textContent = t || ""; }
 
 $("createBtn").onclick = () => {
-  // 老師端建立房間時自動播放背景音樂（除非老師之前手動關閉）；各組裝置預設不播，避免六台一起出聲
+  // 只有老師端有音樂：建立房間時自動播放原本的輕音樂（除非老師之前手動關閉）
+  setMusicMode("calm");
   if (localStorage.getItem("fishMusic") !== "off") startMusic();
   socket.emit("host:create", {}, res => {
     if (!res.ok) return err(res.error);
     role = "host"; roomCode = res.code; state = res.state;
     localStorage.setItem("fishHost", roomCode);
+    updateMusicBtn();
     showRoom();
   });
 };
@@ -108,6 +202,8 @@ $("joinBtn").onclick = () => {
     role = "player"; roomCode = code; groupId = group;
     localStorage.setItem("fishPlayer", JSON.stringify({ code, group }));
     state = res.state;
+    stopMusic(); // 學生端完全沒有音樂
+    updateMusicBtn();
     showRoom();
   });
 };
@@ -115,11 +211,11 @@ socket.on("state", s => { if (roomCode && s.code === roomCode) { state = s; rend
 socket.on("connect", () => {
   const h = localStorage.getItem("fishHost");
   if (h && !role) socket.emit("host:resume", h, res => {
-    if (res.ok) { role = "host"; roomCode = h; state = res.state; showRoom(); }
+    if (res.ok) { role = "host"; roomCode = h; state = res.state; updateMusicBtn(); showRoom(); }
   });
   const p = JSON.parse(localStorage.getItem("fishPlayer") || "null");
   if (p && !role) socket.emit("player:rejoin", p, res => {
-    if (res.ok) { role = "player"; roomCode = p.code; groupId = p.group; state = res.state; showRoom(); }
+    if (res.ok) { role = "player"; roomCode = p.code; groupId = p.group; state = res.state; stopMusic(); updateMusicBtn(); showRoom(); }
   });
 });
 function showRoom() { $("home").hidden = true; $("room").hidden = false; render(); }
@@ -133,6 +229,8 @@ function goHome({ confirmFirst = true, notifyServer = true } = {}) {
   localStorage.removeItem("fishHost");
   localStorage.removeItem("fishPlayer");
   role = null; roomCode = null; groupId = null; state = null;
+  setMusicMode("calm"); // 回到登入畫面，音樂回到原本的輕音樂
+  updateMusicBtn();
   clearInterval(clock); clearTimeout(revealTimer);
   $("room").hidden = true;
   $("room").innerHTML = "";
@@ -160,6 +258,7 @@ function timerText() { return state.deadline ? Math.max(0, Math.ceil((state.dead
 
 function render() {
   if (!state) return;
+  syncMusicWithState();
   const r = $("room");
   if (role === "host") { r.innerHTML = hostView(); bindHost(); }
   else { r.innerHTML = playerView(); bindPlayer(); }
@@ -243,10 +342,11 @@ function bindFinal() {
   if (home) home.onclick = () => goHome({ confirmFirst: false });
 }
 function bindHost() {
+  const ensureMusic = () => { if (localStorage.getItem("fishMusic") !== "off") startMusic(); };
   const s = $("start");
-  if (s) s.onclick = () => socket.emit("host:start", roomCode, res => { if (!res.ok) alert(res.error); });
+  if (s) s.onclick = () => { ensureMusic(); socket.emit("host:start", roomCode, res => { if (!res.ok) alert(res.error); }); };
   const n = $("next");
-  if (n) n.onclick = () => socket.emit("host:next", roomCode, res => { if (!res.ok) alert(res.error); });
+  if (n) n.onclick = () => { ensureMusic(); socket.emit("host:next", roomCode, res => { if (!res.ok) alert(res.error); }); };
   bindFinal();
 }
 function bindPlayer() {
