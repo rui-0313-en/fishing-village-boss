@@ -287,9 +287,22 @@ function hostView() {
   return content;
 }
 
-/* 每回合結算：老師與各組看到同一張結算表（各組自己那列會highlight） */
+/* 每回合結算：老師看六組完整結算表；學生只看自己組的捕撈、收入、剩餘魚群、累積金幣。
+   到最後總結算（finalView）學生才與老師同步看完整排名表。 */
 function resultView(isHost) {
   const z = state.roundResults;
+  if (!isHost) {
+    const me = z.players.find(x => x.id === groupId) || z.players[groupId - 1];
+    return `<div class="result"><h2>DAY ${z.round} 結算 — ${esc(me.name)}</h2>
+    <div class="own-result">
+      <div><div class="muted">捕撈</div><div class="stat">${me.catch} 隻</div></div>
+      <div><div class="muted">收入</div><div class="stat">+${me.income} 金幣</div></div>
+      <div><div class="muted">剩餘魚群</div><div class="stat">${me.fish} 隻</div></div>
+      <div><div class="muted">累積金幣</div><div class="stat">${me.gold}</div></div>
+    </div>
+    <p class="muted">等待老師${z.round === 9 ? '公布最終排名' : '進入下一回合'}……</p>
+    </div>`;
+  }
   return `<div class="result"><h2>DAY ${z.round} 市場結算</h2>
   <div class="grid"><div><div class="muted">全村捕撈總量</div><div class="stat">${z.totalCatch} 隻</div></div>
   <div><div class="muted">今日魚價</div><div class="stat">${z.price} 金幣／隻</div></div></div>
