@@ -8,15 +8,15 @@ const server = http.createServer(app);
 const io = new Server(server);
 app.use(express.static(path.join(__dirname, "public")));
 const rooms = new Map();
-const TOTAL=6, ROUNDS=9, ROUND_MS=30000;
+const TOTAL=6, ROUNDS=9, ROUND_MS=30000, FINAL_ANIMATION_MS=14000;
 const code=()=>("FISH-"+Math.random().toString(36).slice(2,6).toUpperCase());
 function freshRoom(hostId){
   let c=code(); while(rooms.has(c)) c=code();
-  const room={code:c,hostId,status:"lobby",round:0,deadline:null,players:Array.from({length:6},(_,i)=>({id:i+1,name:`第${["一","二","三","四","五","六"][i]}組`,fish:20,gold:0,submitted:false,catch:0,lastIncome:0,history:[]})),marketPrice:null,totalCatch:0,roundResults:null,timer:null};
+  const room={code:c,hostId,status:"lobby",round:0,deadline:null,players:Array.from({length:6},(_,i)=>({id:i+1,name:`第${["一","二","三","四","五","六"][i]}組`,fish:20,gold:0,submitted:false,catch:0,lastIncome:0,history:[]})),marketPrice:null,totalCatch:0,roundResults:null,timer:null,finishedAt:null,finalRevealAt:null};
   rooms.set(c,room); return room;
 }
 function pub(r){
- return {code:r.code,status:r.status,round:r.round,deadline:r.deadline,players:r.players.map(p=>({id:p.id,name:p.name,fish:p.fish,gold:p.gold,submitted:p.submitted,joined:!!p.joined,catch:p.catch,lastIncome:p.lastIncome,history:p.history})),marketPrice:r.marketPrice,totalCatch:r.totalCatch,roundResults:r.roundResults};
+ return {code:r.code,status:r.status,round:r.round,deadline:r.deadline,players:r.players.map(p=>({id:p.id,name:p.name,fish:p.fish,gold:p.gold,submitted:p.submitted,joined:!!p.joined,catch:p.catch,lastIncome:p.lastIncome,history:p.history})),marketPrice:r.marketPrice,totalCatch:r.totalCatch,roundResults:r.roundResults,finishedAt:r.finishedAt,finalRevealAt:r.finalRevealAt};
 }
 function emit(r){io.to(r.code).emit("state",pub(r));}
 function settle(r){
@@ -45,7 +45,8 @@ io.on("connection",socket=>{
  socket.on("host:create",(_,ack)=>{const r=freshRoom(socket.id);socket.join(r.code);ack&&ack({ok:true,code:r.code,state:pub(r)});});
  socket.on("host:resume",(c,ack)=>{const r=rooms.get(String(c||"").toUpperCase());if(!r||r.hostId!==socket.id){ack&&ack({ok:false,error:"找不到此房間或老師連線已中斷"});return;}socket.join(r.code);ack&&ack({ok:true,state:pub(r)});});
  socket.on("host:start",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id){ack&&ack({ok:false,error:"老師權限錯誤"});return;}if(r.status!=="lobby"||r.players.some(p=>!p.joined)){ack&&ack({ok:false,error:"六組尚未全部加入"});return;}startRound(r);ack&&ack({ok:true});});
- socket.on("host:next",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.status!=="result"){ack&&ack({ok:false,error:"目前無法進入下一回合"});return;}if(r.round>=ROUNDS){r.status="finished";emit(r);ack&&ack({ok:true});return;}startRound(r);ack&&ack({ok:true});});
+ socket.on("host:next",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.status!=="result"){ack&&ack({ok:false,error:"目前無法進入下一回合"});return;}if(r.round>=ROUNDS){r.status="finished";r.finishedAt=Date.now();r.finalRevealAt=r.finishedAt+FINAL_ANIMATION_MS;emit(r);ack&&ack({ok:true});return;}startRound(r);ack&&ack({ok:true});});
+ socket.on("host:skip-final",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.status!=="finished"){ack&&ack({ok:false,error:"目前無法跳過動畫"});return;}r.finalRevealAt=Date.now();emit(r);ack&&ack({ok:true});});
  socket.on("player:join",(data,ack)=>{
    const r=rooms.get(String(data.code||"").toUpperCase());if(!r){ack&&ack({ok:false,error:"房間代碼不存在"});return;}
    const id=Number(data.group);if(id<1||id>6){ack&&ack({ok:false,error:"組別錯誤"});return;}
