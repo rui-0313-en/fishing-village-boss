@@ -287,8 +287,8 @@ function hostView() {
   return content;
 }
 
-/* 每回合結算：老師看六組完整結算表；學生只看自己組的捕撈、收入、剩餘魚群、累積金幣。
-   到最後總結算（finalView）學生才與老師同步看完整排名表。 */
+/* 每回合結算：老師看六組完整結算表（不顯示分數）；學生只看自己組的捕撈、收入、剩餘魚群、累積金幣。
+   到最後總結算（finalView）才公布分數，學生與老師同步看完整排名表。 */
 function resultView(isHost) {
   const z = state.roundResults;
   if (!isHost) {
@@ -306,8 +306,8 @@ function resultView(isHost) {
   return `<div class="result"><h2>DAY ${z.round} 市場結算</h2>
   <div class="grid"><div><div class="muted">全村捕撈總量</div><div class="stat">${z.totalCatch} 隻</div></div>
   <div><div class="muted">今日魚價</div><div class="stat">${z.price} 金幣／隻</div></div></div>
-  <div class="table-wrap"><table class="table"><tr><th>組別</th><th>捕撈</th><th>收入</th><th>剩餘魚群</th><th>累積金幣</th><th>目前總分</th></tr>
-  ${z.players.map(x => `<tr class="${!isHost && x.id === groupId ? 'own' : ''}"><td>${esc(x.name)}</td><td>${x.catch}</td><td>+${x.income}</td><td>${x.fish}</td><td>${x.gold}</td><td><b>${x.gold + x.fish * 2}</b></td></tr>`).join("")}
+  <div class="table-wrap"><table class="table"><tr><th>組別</th><th>捕撈</th><th>收入</th><th>剩餘魚群</th><th>累積金幣</th></tr>
+  ${z.players.map(x => `<tr><td>${esc(x.name)}</td><td>${x.catch}</td><td>+${x.income}</td><td>${x.fish}</td><td>${x.gold}</td></tr>`).join("")}
   </table></div>
   ${isHost
     ? `<button id="next" class="primary">${z.round === 9 ? '公布最終排名' : '進入下一天'}</button>`
