@@ -1,0 +1,35 @@
+const socket=io();let role=null,roomCode=null,groupId=null,state=null,clock=null,tab="join";
+const $=id=>document.getElementById(id), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x===b));$("joinForm").hidden=b.dataset.tab!=="join";$("hostForm").hidden=b.dataset.tab!=="host";});
+function err(t){$("error").textContent=t||""}
+$("createBtn").onclick=()=>socket.emit("host:create",{},res=>{if(!res.ok)return err(res.error);role="host";roomCode=res.code;state=res.state;localStorage.setItem("fishHost",roomCode);showRoom();});
+$("joinBtn").onclick=()=>{const code=$("roomCode").value.trim().toUpperCase(),group=+$("group").value,name=$("teamName").value.trim();if(!code||!group)return err("請輸入房間代碼並選擇組別");socket.emit("player:join",{code,group,name},res=>{if(!res.ok)return err(res.error);role="player";roomCode=code;groupId=group;localStorage.setItem("fishPlayer",JSON.stringify({code,group}));state=res.state;showRoom();});};
+socket.on("state",s=>{if(roomCode&&s.code===roomCode){state=s;render();}});
+socket.on("connect",()=>{const h=localStorage.getItem("fishHost");if(h&&!role){socket.emit("host:resume",h,res=>{if(res.ok){role="host";roomCode=h;state=res.state;showRoom();}});const p=JSON.parse(localStorage.getItem("fishPlayer")||"null");if(p&&!role){socket.emit("player:rejoin",p,res=>{if(res.ok){role="player";roomCode=p.code;groupId=p.group;state=res.state;showRoom();}});}}});
+function showRoom(){$("home").hidden=true;$("room").hidden=false;render();}
+function pond(n){let count=Math.max(1,Math.min(12,Math.ceil(n/3)));return `<div class="fishpond">${Array.from({length:count},(_,i)=>`<span class="fish" style="top:${12+(i*31)%115}px;animation-delay:${i*-0.7}s;animation-duration:${5+i%4}s">🐟</span>`).join("")}</div>`}
+function timerText(){return state.deadline?Math.max(0,Math.ceil((state.deadline-Date.now())/1000)):0}
+function render(){
+ if(!state)return;const r=$("room");
+ if(role==="host"){r.innerHTML=hostView();bindHost();}else{r.innerHTML=playerView();bindPlayer();}
+ clearInterval(clock);if(state.status==="playing"){clock=setInterval(()=>{const t=$("timer");if(t)t.textContent=timerText();const b=$("progress");if(b)b.style.width=(timerText()/30*100)+"%";},200);}
+}
+function hostView(){
+ const p=state.players,ready=p.filter(x=>x.joined||x.submitted).length;
+ let content=`<div class="topline"><div><div class="muted">老師控制台 · 房間代碼</div><div class="code">${esc(state.code)}</div></div><div class="stat">${state.round}/9 回合</div></div>`;
+ if(state.status==="lobby")content+=`<div class="card"><h2>等待六組加入</h2><div class="grid">${p.map(x=>`<div class="card"><h3>${x.id} 組</h3><b>${esc(x.name)}</b><p class="${x.joined?'submitted':'waiting'}">${x.joined?'● 已加入':'○ 等待加入'}</p></div>`).join("")}</div><button id="start" class="primary" ${p.some(x=>!x.joined)?'disabled':''}>六組到齊，開始遊戲</button></div>`;
+ if(state.status==="playing")content+=`<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText()/30*100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${p.filter(x=>x.submitted).length} / 6</div></div><div class="card wide"><h2>六組漁場即時狀態</h2><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${p.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted?'submitted':'waiting'}">${x.submitted?'已鎖定':'決策中'}</td></tr>`).join("")}</table></div></div>`;
+ if(state.status==="result")content+=resultView();
+ if(state.status==="finished")content+=finalView();
+ return content;
+}
+function resultView(){const z=state.roundResults;return `<div class="result"><h2>DAY ${z.round} 市場結算</h2><div class="grid"><div><div class="muted">全村捕撈總量</div><div class="stat">${z.totalCatch} 隻</div></div><div><div class="muted">今日魚價</div><div class="stat">${z.price} 金幣／隻</div></div></div><table class="table"><tr><th>組別</th><th>捕撈</th><th>收入</th><th>剩餘魚群</th><th>累積金幣</th></tr>${z.players.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.catch}</td><td>${x.income}</td><td>${x.fish}</td><td>${x.gold}</td></tr>`).join("")}</table><button id="next" class="primary">${z.round===9?'公布最終排名':'進入下一天'}</button></div>`}
+function finalView(){let a=[...state.players].map(x=>({...x,score:x.gold+x.fish*2})).sort((a,b)=>b.score-a.score);return `<div class="crawl"><div class="crawlinner"><h1>漁村經營結果</h1><p>九日經營結束，市場歸於平靜……</p>${a.map((x,i)=>`<div class="rank">第 ${i+1} 名｜${esc(x.name)}<br>總分 ${x.score}<br>金幣 ${x.gold} · 剩餘魚群 ${x.fish} · 永續分數 ${x.fish*2}</div>`).join("")}</div></div><button onclick="location.reload()" class="primary">返回首頁</button>`}
+function playerView(){const p=state.players[groupId-1];let body=`<div class="topline"><div><div class="muted">漁場經營者</div><h2>${esc(p.name)}</h2></div><div class="stat">第 ${state.round} / 9 天</div></div><div class="grid"><div class="card player-card wide">${pond(p.fish)}<div class="grid"><div><div class="muted">目前魚群</div><div class="stat">${p.fish} 隻</div></div><div><div class="muted">累積金幣</div><div class="stat">${p.gold}</div></div></div></div>`;
+ if(state.status==="lobby")body+=`<div class="card wide"><h2>等待老師開始遊戲</h2><p>房間：${esc(state.code)} · ${esc(p.name)}</p></div>`;
+ if(state.status==="playing")body+=`<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText()/30*100}%"></i></div><p class="muted">市場價格將在六組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="0"><span>隻</span></div><button id="submit" class="primary" ${p.submitted?'disabled':''}>${p.submitted?'已鎖定提交':'確認捕撈數量'}</button><p class="muted">${p.submitted?'已提交，等待其他組。提交後不可修改。':'未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
+ if(state.status==="result")body+=`<div class="result wide"><h2>今日結算完成</h2><div class="stat">今日收入 +${p.lastIncome} 金幣</div><p>今日市場價格：${state.marketPrice} 金幣／隻</p><p>目前魚群：${p.fish} 隻（已完成繁殖）</p><p class="muted">等待老師公布下一回合……</p></div>`;
+ if(state.status==="finished")body+=`<div class="result wide"><h2>九回合結束</h2><div class="stat">${p.gold+p.fish*2} 分</div><p>累積金幣 ${p.gold} · 剩餘魚群 ${p.fish} · 環境分數 ${p.fish*2}</p></div>`;
+ body+=`</div>`;return body;}
+function bindHost(){const s=$("start");if(s)s.onclick=()=>socket.emit("host:start",roomCode,res=>{if(!res.ok)alert(res.error)});const n=$("next");if(n)n.onclick=()=>socket.emit("host:next",roomCode,res=>{if(!res.ok)alert(res.error)});}
+function bindPlayer(){const b=$("submit");if(b)b.onclick=()=>{const p=state.players[groupId-1],v=Number($("amount").value);if(!Number.isInteger(v)||v<0||v>p.fish)return alert(`請輸入 0 至 ${p.fish} 的整數`);b.disabled=true;socket.emit("player:submit",v,res=>{if(!res.ok){alert(res.error);render();}});};}

@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>漁村老闆模擬遊戲</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="bg-bubbles"></div><main id="app">
+<header><div class="brand">🐟 漁村老闆模擬遊戲</div><div class="sub">FISHERY TYCOON · 共同市場 × 永續經營</div></header>
+<section id="home" class="panel"><h1>進入漁村</h1><div class="tabs"><button class="active" data-tab="join">玩家加入</button><button data-tab="host">老師建立房間</button></div>
+<div id="joinForm"><label>老師提供的房間代碼</label><input id="roomCode" placeholder="例如 FISH-AB12"><label>選擇組別</label><select id="group"><option value="">請選擇組別</option><option value="1">第一組</option><option value="2">第二組</option><option value="3">第三組</option><option value="4">第四組</option><option value="5">第五組</option><option value="6">第六組</option></select><label>漁場／組名</label><input id="teamName" maxlength="18" placeholder="例如：諸羅漁業公司"><button id="joinBtn" class="primary">加入房間</button></div>
+<div id="hostForm" hidden><p>建立一個新的課堂遊戲房間，將代碼投影給六組玩家。</p><button id="createBtn" class="primary">建立房間</button></div><p id="error" class="error"></p></section>
+<section id="room" hidden></section></main><script src="/socket.io/socket.io.js"></script><script src="/client.js"></script></body></html>
