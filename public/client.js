@@ -124,6 +124,33 @@ socket.on("connect", () => {
 });
 function showRoom() { $("home").hidden = true; $("room").hidden = false; render(); }
 
+/* 點標題回到開頭，重新選擇老師或學生 */
+function goHome({ confirmFirst = true, notifyServer = true } = {}) {
+  const inRoom = !!role && !!roomCode;
+  if (confirmFirst && inRoom && state?.status !== "finished" &&
+      !confirm("回到開頭重新選擇老師或學生？\n目前的房間畫面將會離開。")) return;
+  if (notifyServer && inRoom) socket.emit("session:leave", roomCode);
+  localStorage.removeItem("fishHost");
+  localStorage.removeItem("fishPlayer");
+  role = null; roomCode = null; groupId = null; state = null;
+  clearInterval(clock); clearTimeout(revealTimer);
+  $("room").hidden = true;
+  $("room").innerHTML = "";
+  $("home").hidden = false;
+  err("");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+$("brandTitle").onclick = () => goHome();
+$("brandTitle").onkeydown = e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goHome(); }
+};
+socket.on("room:closed", code => {
+  if (roomCode && code === roomCode) {
+    goHome({ confirmFirst: false, notifyServer: false });
+    err("老師已回到開頭，這個房間已關閉，請重新選擇老師或學生。");
+  }
+});
+
 function pond(n) {
   const count = Math.max(1, Math.min(12, Math.ceil(n / 3)));
   return `<div class="fishpond">${Array.from({ length: count }, (_, i) =>
@@ -213,11 +240,7 @@ function bindFinal() {
   const skip = $("skipFinal");
   if (skip) skip.onclick = () => socket.emit("host:skip-final", roomCode, res => { if (!res.ok) alert(res.error); });
   const home = $("homeBtn");
-  if (home) home.onclick = () => {
-    localStorage.removeItem("fishHost");
-    localStorage.removeItem("fishPlayer");
-    location.reload();
-  };
+  if (home) home.onclick = () => goHome({ confirmFirst: false });
 }
 function bindHost() {
   const s = $("start");
