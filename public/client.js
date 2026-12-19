@@ -1,5 +1,6 @@
 const socket = io();
 let role = null, roomCode = null, groupId = null, state = null, clock = null, revealTimer = null;
+let draftCatch = "", draftRound = null; // 學生輸入中／已提交的捕撈數字，畫面重繪時不要歸 0
 const FINAL_ANIMATION_MS = 14000;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -229,6 +230,7 @@ function goHome({ confirmFirst = true, notifyServer = true } = {}) {
   localStorage.removeItem("fishHost");
   localStorage.removeItem("fishPlayer");
   role = null; roomCode = null; groupId = null; state = null;
+  draftCatch = ""; draftRound = null;
   setMusicMode("calm"); // 回到登入畫面，音樂回到原本的輕音樂
   updateMusicBtn();
   clearInterval(clock); clearTimeout(revealTimer);
@@ -329,7 +331,11 @@ function playerView() {
   <div class="grid"><div><div class="muted">目前魚群</div><div class="stat">${p.fish} 隻</div></div>
   <div><div class="muted">累積金幣</div><div class="stat">${p.gold}</div></div></div></div>`;
   if (state.status === "lobby") body += `<div class="card wide"><h2>等待老師開始遊戲</h2><p>房間：${esc(state.code)} · ${esc(p.name)}</p></div>`;
-  if (state.status === "playing") body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在六組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="0"><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? '已鎖定提交' : '確認捕撈數量'}</button><p class="muted">${p.submitted ? '已提交，等待其他組。提交後不可修改。' : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
+  if (state.status === "playing") {
+    if (draftRound !== state.round) { draftRound = state.round; draftCatch = ""; }
+    const shownAmount = p.submitted ? p.catch : draftCatch;
+    body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在六組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="${shownAmount}" placeholder="0" ${p.submitted ? 'disabled' : ''}><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? `已鎖定提交：捕撈 ${p.catch} 隻` : '確認捕撈數量'}</button><p class="muted">${p.submitted ? `已提交捕撈 ${p.catch} 隻，等待其他組。提交後不可修改。` : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
+  }
   if (state.status === "result") body += `<div class="wide">${resultView(false)}</div>`;
   body += `</div>`;
   return body;
@@ -350,9 +356,12 @@ function bindHost() {
   bindFinal();
 }
 function bindPlayer() {
+  const input = $("amount");
+  if (input) input.oninput = () => { draftCatch = input.value; draftRound = state.round; };
   const b = $("submit");
   if (b) b.onclick = () => {
     const p = state.players[groupId - 1], v = Number($("amount").value);
+    draftCatch = String(v); draftRound = state.round;
     if (!Number.isInteger(v) || v < 0 || v > p.fish) return alert(`請輸入 0 至 ${p.fish} 的整數`);
     b.disabled = true;
     socket.emit("player:submit", v, res => { if (!res.ok) { alert(res.error); render(); } });
