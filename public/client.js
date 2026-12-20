@@ -317,7 +317,7 @@ function resultView(isHost) {
 
 /* 最終結算：所有螢幕同步播放排名動畫（依伺服器時間對齊），結束後自動換成分數表 */
 function finalView(isHost) {
-  const a = [...state.players].map(x => ({ ...x, score: x.gold + x.fish * 2 })).sort((x, y) => y.score - x.score);
+  const a = [...state.players].map(x => ({ ...x, score: x.gold + x.fish * 6 })).sort((x, y) => y.score - x.score);
   const remaining = state.finalRevealAt ? state.finalRevealAt - Date.now() : 0;
   if (remaining > 0) {
     const elapsed = Math.max(0, FINAL_ANIMATION_MS - remaining);
@@ -331,7 +331,7 @@ function finalView(isHost) {
   }
   return `<div class="card wide"><h2>🏆 最終分數表</h2>
   <div class="table-wrap"><table class="table final-table"><tr><th>名次</th><th>組別</th><th>總分</th><th>累積金幣</th><th>剩餘魚群</th><th>永續分數</th></tr>
-  ${a.map((x, i) => `<tr class="${!isHost && x.id === groupId ? 'own' : ''}"><td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(x.name)}</td><td><b>${x.score}</b></td><td>${x.gold}</td><td>${x.fish}</td><td>${x.fish * 2}</td></tr>`).join("")}
+  ${a.map((x, i) => `<tr class="${!isHost && x.id === groupId ? 'own' : ''}"><td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(x.name)}</td><td><b>${x.score}</b></td><td>${x.gold}</td><td>${x.fish}</td><td>${x.fish * 6}</td></tr>`).join("")}
   </table></div>
   <button id="homeBtn" class="primary">返回首頁</button></div>`;
 }
