@@ -22,10 +22,11 @@ function emit(r){io.to(r.code).emit("state",pub(r));}
 function settle(r){
  if(r.status!=="playing") return;
  clearTimeout(r.timer); r.timer=null;
- r.players.forEach(p=>{if(!p.submitted){p.catch=0;p.submitted=true;}});
- const q=r.players.reduce((s,p)=>s+p.catch,0);
+ const active=r.players.filter(p=>p.joined);
+ active.forEach(p=>{if(!p.submitted){p.catch=0;p.submitted=true;}});
+ const q=active.reduce((s,p)=>s+p.catch,0);
  const price=Math.max(3,Math.floor(28-0.4*q));
- r.players.forEach(p=>{
+ active.forEach(p=>{
    const caught=p.catch, before=p.fish, remaining=before-caught, income=caught*price;
    p.gold+=income;p.lastIncome=income;
    const next=r.round<ROUNDS?Math.min(30,remaining+Math.floor(remaining/2)):remaining;
@@ -33,18 +34,18 @@ function settle(r){
    p.fish=next;p.submitted=false;
  });
  r.totalCatch=q;r.marketPrice=price;
- r.roundResults={round:r.round,totalCatch:q,price,players:r.players.map(p=>({id:p.id,name:p.name,catch:p.catch,income:p.lastIncome,fish:p.fish,gold:p.gold}))};
+ r.roundResults={round:r.round,totalCatch:q,price,players:active.map(p=>({id:p.id,name:p.name,catch:p.catch,income:p.lastIncome,fish:p.fish,gold:p.gold}))};
  r.status="result";emit(r);
 }
 function startRound(r){
  r.round++;r.status="playing";r.deadline=Date.now()+ROUND_MS;r.roundResults=null;r.marketPrice=null;r.totalCatch=0;
- r.players.forEach(p=>{p.submitted=false;p.catch=0;p.lastIncome=0;});
+ r.players.filter(p=>p.joined).forEach(p=>{p.submitted=false;p.catch=0;p.lastIncome=0;});
  emit(r);r.timer=setTimeout(()=>settle(r),ROUND_MS);
 }
 io.on("connection",socket=>{
  socket.on("host:create",(_,ack)=>{const r=freshRoom(socket.id);socket.join(r.code);ack&&ack({ok:true,code:r.code,state:pub(r)});});
  socket.on("host:resume",(c,ack)=>{const r=rooms.get(String(c||"").toUpperCase());if(!r){ack&&ack({ok:false,error:"找不到此房間"});return;}const hostAlive=r.hostId&&io.sockets.sockets.get(r.hostId);if(hostAlive&&r.hostId!==socket.id){ack&&ack({ok:false,error:"老師仍在其他裝置連線"});return;}r.hostId=socket.id;socket.join(r.code);ack&&ack({ok:true,state:pub(r)});});
- socket.on("host:start",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id){ack&&ack({ok:false,error:"老師權限錯誤"});return;}if(r.status!=="lobby"||r.players.some(p=>!p.joined)){ack&&ack({ok:false,error:"六組尚未全部加入"});return;}startRound(r);ack&&ack({ok:true});});
+ socket.on("host:start",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id){ack&&ack({ok:false,error:"老師權限錯誤"});return;}if(r.status!=="lobby"){ack&&ack({ok:false,error:"遊戲已經開始"});return;}if(!r.players.some(p=>p.joined)){ack&&ack({ok:false,error:"至少要有一組學生加入才能開始"});return;}startRound(r);ack&&ack({ok:true});});
  socket.on("host:next",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.status!=="result"){ack&&ack({ok:false,error:"目前無法進入下一回合"});return;}if(r.round>=ROUNDS){r.status="finished";r.finishedAt=Date.now();r.finalRevealAt=r.finishedAt+FINAL_ANIMATION_MS;emit(r);ack&&ack({ok:true});return;}startRound(r);ack&&ack({ok:true});});
  socket.on("host:skip-final",(c,ack)=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.status!=="finished"){ack&&ack({ok:false,error:"目前無法跳過動畫"});return;}r.finalRevealAt=Date.now();emit(r);ack&&ack({ok:true});});
  socket.on("player:join",(data,ack)=>{
@@ -64,9 +65,9 @@ io.on("connection",socket=>{
  });
  socket.on("player:submit",(n,ack)=>{
    const r=rooms.get(socket.data.room),id=socket.data.group;if(!r||r.status!=="playing"){ack&&ack({ok:false,error:"目前不是捕撈時間"});return;}
-   const p=r.players[id-1];if(!p||p.submitted){ack&&ack({ok:false,error:"已提交或組別不存在"});return;}
+   const p=r.players[id-1];if(!p||!p.joined||p.submitted){ack&&ack({ok:false,error:"已提交或組別不存在"});return;}
    const amount=Math.max(0,Math.min(p.fish,Math.floor(Number(n)||0)));p.catch=amount;p.submitted=true;emit(r);
-   ack&&ack({ok:true});if(r.players.every(x=>x.submitted))settle(r);
+   ack&&ack({ok:true});if(r.players.filter(x=>x.joined).every(x=>x.submitted))settle(r);
  });
  socket.on("session:leave",(c,ack)=>{
    const r=rooms.get(String(c||"").toUpperCase());

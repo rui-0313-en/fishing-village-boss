@@ -279,15 +279,16 @@ function render() {
 
 function hostView() {
   const p = state.players;
+  const active = p.filter(x => x.joined);
   let content = `<div class="topline"><div><div class="muted">老師控制台 · 房間代碼</div><div class="code">${esc(state.code)}</div></div><div class="stat">${state.round}/9 回合</div></div>`;
-  if (state.status === "lobby") content += `<div class="card"><h2>等待六組加入</h2><div class="grid">${p.map(x => `<div class="card"><h3>${x.id} 組</h3><b>${esc(x.name)}</b><p class="${x.joined ? 'submitted' : 'waiting'}">${x.joined ? '● 已加入' : '○ 等待加入'}</p></div>`).join("")}</div><button id="start" class="primary" ${p.some(x => !x.joined) ? 'disabled' : ''}>六組到齊，開始遊戲</button></div>`;
-  if (state.status === "playing") content += `<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${p.filter(x => x.submitted).length} / 6</div></div><div class="card wide"><h2>六組漁場即時狀態</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${p.map(x => `<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted ? 'submitted' : 'waiting'}">${x.submitted ? '已鎖定' : '決策中'}</td></tr>`).join("")}</table></div></div></div>`;
+  if (state.status === "lobby") content += `<div class="card"><h2>等待學生加入（已加入 ${active.length} / 6 組）</h2><div class="grid">${p.map(x => `<div class="card"><h3>${x.id} 組</h3><b>${esc(x.name)}</b><p class="${x.joined ? 'submitted' : 'waiting'}">${x.joined ? '● 已加入' : '○ 等待加入'}</p></div>`).join("")}</div><p class="muted">未滿六組也可以開始；未加入的組別不會參與遊戲。</p><button id="start" class="primary" ${active.length === 0 ? 'disabled' : ''}>${active.length === 0 ? '至少一組加入後才能開始' : `開始遊戲（${active.length} 組參加）`}</button></div>`;
+  if (state.status === "playing") content += `<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${active.filter(x => x.submitted).length} / ${active.length}</div></div><div class="card wide"><h2>參賽組別漁場即時狀態</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted ? 'submitted' : 'waiting'}">${x.submitted ? '已鎖定' : '決策中'}</td></tr>`).join("")}</table></div></div></div>`;
   if (state.status === "result") content += resultView(true);
   if (state.status === "finished") content += finalView(true);
   return content;
 }
 
-/* 每回合結算：老師看六組完整結算表（不顯示分數）；學生只看自己組的捕撈、收入、剩餘魚群、累積金幣。
+/* 每回合結算：老師看參賽組別完整結算表（不顯示分數）；學生只看自己組的捕撈、收入、剩餘魚群、累積金幣。
    到最後總結算（finalView）才公布分數，學生與老師同步看完整排名表。 */
 function resultView(isHost) {
   const z = state.roundResults;
@@ -317,7 +318,7 @@ function resultView(isHost) {
 
 /* 最終結算：所有螢幕同步播放排名動畫（依伺服器時間對齊），結束後自動換成分數表 */
 function finalView(isHost) {
-  const a = [...state.players].map(x => ({ ...x, score: x.gold + x.fish * 6 })).sort((x, y) => y.score - x.score);
+  const a = state.players.filter(x => x.joined).map(x => ({ ...x, score: x.gold + x.fish * 6 })).sort((x, y) => y.score - x.score);
   const remaining = state.finalRevealAt ? state.finalRevealAt - Date.now() : 0;
   if (remaining > 0) {
     const elapsed = Math.max(0, FINAL_ANIMATION_MS - remaining);
@@ -347,7 +348,7 @@ function playerView() {
   if (state.status === "playing") {
     if (draftRound !== state.round) { draftRound = state.round; draftCatch = ""; }
     const shownAmount = p.submitted ? p.catch : draftCatch;
-    body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在六組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="${shownAmount}" placeholder="0" ${p.submitted ? 'disabled' : ''}><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? `已鎖定提交：捕撈 ${p.catch} 隻` : '確認捕撈數量'}</button><p class="muted">${p.submitted ? `已提交捕撈 ${p.catch} 隻，等待其他組。提交後不可修改。` : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
+    body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在所有參賽組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="${shownAmount}" placeholder="0" ${p.submitted ? 'disabled' : ''}><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? `已鎖定提交：捕撈 ${p.catch} 隻` : '確認捕撈數量'}</button><p class="muted">${p.submitted ? `已提交捕撈 ${p.catch} 隻，等待其他組。提交後不可修改。` : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
   }
   if (state.status === "result") body += `<div class="wide">${resultView(false)}</div>`;
   body += `</div>`;
