@@ -436,7 +436,7 @@ function playerView() {
     <div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div>
     <div class="event-options">
       <button id="eventFence" class="event-option" ${chosen || p.gold < 50 ? 'disabled' : ''}>1. 花費 50 元修築圍欄留住魚${p.gold < 50 ? '（金幣不足 50 元）' : ''}</button>
-      <button id="eventIgnore" class="event-option" ${chosen ? 'disabled' : ''}>2. 不必理會（隨機損失 2～6 隻魚，最少保留 2 隻）</button>
+      <button id="eventIgnore" class="event-option" ${chosen ? 'disabled' : ''}>2. 不必理會(隨機損失2~6條魚)</button>
     </div>
     <p class="muted">${chosen ? `已鎖定選擇${mine === "fence" ? '：修築圍欄' : mine === "ignore" ? '：不必理會' : ''}，等待其他組或倒數結束。選擇後不可更改。` : '請在倒數結束前選擇；逾時未選擇將自動視為不必理會。選擇後不可更改。'}</p></div>`;
   }
