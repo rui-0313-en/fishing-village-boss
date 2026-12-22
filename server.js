@@ -26,7 +26,7 @@ function settle(r){
  const active=r.players.filter(p=>p.joined);
  active.forEach(p=>{if(!p.submitted){p.catch=0;p.submitted=true;}});
  const q=active.reduce((s,p)=>s+p.catch,0);
- const price=Math.max(3,Math.floor(28-0.4*q));
+ const price=Math.max(3,Math.floor(32-0.6*q));
  active.forEach(p=>{
    const caught=p.catch, before=p.fish, remaining=before-caught, income=caught*price;
    p.gold+=income;p.lastIncome=income;
