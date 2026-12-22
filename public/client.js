@@ -1,6 +1,7 @@
 const socket = io();
 let role = null, roomCode = null, groupId = null, state = null, clock = null, revealTimer = null;
 let draftCatch = "", draftRound = null; // 學生輸入中／已提交的捕撈數字，畫面重繪時不要歸 0
+let myEventChoice = null, myEventRound = null; // 自己組突發狀況的選擇（伺服器不廣播各組選擇值）
 const FINAL_ANIMATION_MS = 14000;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -11,7 +12,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
    battle 捕魚回合：快速鼓點 + 小調琶音，激昂有競爭感
    award 結束頒獎：大調號角式旋律，恭喜得獎的感覺 */
 let audioCtx = null, masterGain = null, musicTimer = null, musicOn = false, noteStep = 0, noiseNodes = [];
-let musicMode = "calm", oceanGainNode = null;
+let musicMode = "calm", oceanGainNode = null, musicPausedByEvent = false;
+let eventBeepTimer = null, eventBeepDeadline = null, lastBeepSecond = null;
 const MELODY = [261.63, 329.63, 392.0, 493.88, 440.0, 392.0, 329.63, 293.66,
                 349.23, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 246.94];
 const CHORDS = [[130.81, 196.0, 246.94], [110.0, 164.81, 261.63],
@@ -34,6 +36,16 @@ function updateMusicBtn() {
   const hostTabActive = document.querySelector('[data-tab="host"]')?.classList.contains("active");
   b.style.display = (role === "host" || (!role && hostTabActive)) ? "" : "none";
   b.textContent = musicOn ? "🔊 背景音樂：開" : "🔇 背景音樂：關";
+}
+function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.9;
+    masterGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
 }
 function playTone(freq, dur, vol, type = "sine") {
   const t = audioCtx.currentTime;
@@ -114,37 +126,90 @@ function setMusicMode(mode) {
   musicMode = mode;
   noteStep = 0;
   if (oceanGainNode) oceanGainNode.gain.value = OCEAN_GAIN[mode];
-  if (musicOn) {
+  if (musicOn && !musicPausedByEvent) {
     clearInterval(musicTimer);
     scheduleStep();
     musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[mode]);
   }
 }
-/* 依遊戲狀態切換老師端音樂：捕魚回合激昂、結束頒獎、其餘維持原本輕音樂 */
+/* 突發狀況期間暫停老師音樂（保留 musicOn 設定），結束進入捕魚後再恢復 */
+function pauseMusicForEvent() {
+  if (!musicOn || musicPausedByEvent) return;
+  clearInterval(musicTimer); musicTimer = null;
+  noiseNodes.forEach(n => { try { n.stop(); } catch (e) {} });
+  noiseNodes = []; oceanGainNode = null;
+  musicPausedByEvent = true;
+}
+function resumeMusicAfterEvent() {
+  if (!musicPausedByEvent) return;
+  musicPausedByEvent = false;
+  if (!musicOn) return;
+  try {
+    ensureAudio();
+    startOcean();
+    scheduleStep();
+    musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[musicMode]);
+  } catch (e) { /* 裝置不支援時靜默略過 */ }
+}
+/* 老師端突發狀況倒數逼聲：每一秒一次，不受音樂開關影響；學生端不呼叫 */
+function playEventBeep() {
+  try {
+    ensureAudio();
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+    osc.type = "sine"; osc.frequency.value = 880;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    osc.connect(g).connect(masterGain);
+    osc.start(t); osc.stop(t + 0.22);
+  } catch (e) { /* 裝置不支援時靜默略過 */ }
+}
+function syncEventBeep() {
+  const active = role === "host" && state && state.status === "emergency" && state.deadline;
+  if (!active) {
+    clearInterval(eventBeepTimer); eventBeepTimer = null;
+    eventBeepDeadline = null; lastBeepSecond = null;
+    return;
+  }
+  if (eventBeepDeadline !== state.deadline) { eventBeepDeadline = state.deadline; lastBeepSecond = null; }
+  const tick = () => {
+    if (role !== "host" || !state || state.status !== "emergency") return;
+    const sec = timerText();
+    if (sec > 0 && sec !== lastBeepSecond) { lastBeepSecond = sec; playEventBeep(); }
+  };
+  tick();
+  if (!eventBeepTimer) eventBeepTimer = setInterval(tick, 200);
+}
+/* 依遊戲狀態切換老師端音樂：捕魚回合激昂、結束頒獎、其餘維持原本輕音樂；突發狀況暫停 */
 function syncMusicWithState() {
   if (role !== "host") {
     if (musicOn) stopMusic();
     return;
   }
   if (!state) return setMusicMode("calm");
+  if (state.status === "emergency") { pauseMusicForEvent(); return; }
   if (state.status === "playing") setMusicMode("battle");
   else if (state.status === "finished") setMusicMode("award");
   else setMusicMode("calm");
+  resumeMusicAfterEvent();
 }
 function startMusic(manual = false) {
-  if (musicOn) return;
+  if (musicOn) {
+    if (manual) localStorage.setItem("fishMusic", "on");
+    if (!musicPausedByEvent) updateMusicBtn();
+    return;
+  }
   try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      masterGain = audioCtx.createGain();
-      masterGain.gain.value = 0.9;
-      masterGain.connect(audioCtx.destination);
+    ensureAudio();
+    if (state && state.status === "emergency" && role === "host") {
+      musicOn = true; musicPausedByEvent = true; // 突發狀況中先不播，結束後恢復
+    } else {
+      startOcean();
+      scheduleStep();
+      musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[musicMode]);
+      musicOn = true;
     }
-    audioCtx.resume();
-    startOcean();
-    scheduleStep();
-    musicTimer = setInterval(scheduleStep, MUSIC_TEMPO[musicMode]);
-    musicOn = true;
     if (manual) localStorage.setItem("fishMusic", "on");
   } catch (e) { /* 裝置不支援時靜默略過 */ }
   updateMusicBtn();
@@ -153,6 +218,7 @@ function stopMusic(manual = false) {
   clearInterval(musicTimer); musicTimer = null;
   noiseNodes.forEach(n => { try { n.stop(); } catch (e) {} });
   noiseNodes = []; oceanGainNode = null;
+  musicPausedByEvent = false;
   if (audioCtx) audioCtx.suspend();
   musicOn = false;
   if (manual) localStorage.setItem("fishMusic", "off");
@@ -163,6 +229,8 @@ $("musicBtn").onclick = () => musicOn ? stopMusic(true) : startMusic(true);
 document.addEventListener("pointerdown", () => {
   if (role === "player") return;
   const hostTabActive = document.querySelector('[data-tab="host"]')?.classList.contains("active");
+  if (role === "host" || hostTabActive) { try { ensureAudio(); } catch (e) {} } // 解鎖老師端逼聲
+  if (state && state.status === "emergency") return; // 突發狀況期間不啟動音樂
   if (!musicOn && localStorage.getItem("fishMusic") === "on" && (role === "host" || hostTabActive)) startMusic();
 });
 updateMusicBtn();
@@ -231,7 +299,10 @@ function goHome({ confirmFirst = true, notifyServer = true } = {}) {
   localStorage.removeItem("fishPlayer");
   role = null; roomCode = null; groupId = null; state = null;
   draftCatch = ""; draftRound = null;
+  myEventChoice = null; myEventRound = null;
+  syncEventBeep();
   setMusicMode("calm"); // 回到登入畫面，音樂回到原本的輕音樂
+  resumeMusicAfterEvent();
   updateMusicBtn();
   clearInterval(clock); clearTimeout(revealTimer);
   $("room").hidden = true;
@@ -261,14 +332,16 @@ function timerText() { return state.deadline ? Math.max(0, Math.ceil((state.dead
 function render() {
   if (!state) return;
   syncMusicWithState();
+  syncEventBeep();
   const r = $("room");
   if (role === "host") { r.innerHTML = hostView(); bindHost(); }
   else { r.innerHTML = playerView(); bindPlayer(); }
   clearInterval(clock); clearTimeout(revealTimer);
-  if (state.status === "playing") {
+  if (state.status === "playing" || state.status === "emergency") {
+    const total = state.status === "emergency" ? 15 : 30;
     clock = setInterval(() => {
       const t = $("timer"); if (t) t.textContent = timerText();
-      const b = $("progress"); if (b) b.style.width = (timerText() / 30 * 100) + "%";
+      const b = $("progress"); if (b) b.style.width = (timerText() / total * 100) + "%";
     }, 200);
   }
   if (state.status === "finished" && state.finalRevealAt) {
@@ -277,12 +350,21 @@ function render() {
   }
 }
 
+function eventResultText(x) {
+  return x.type === "fence" ? "已花費 50 元修築圍欄" : `颱風損失 ${x.loss} 隻魚`;
+}
+function hostEventResultBanner() {
+  const z = state.eventResults;
+  if (!z || z.round !== state.round || state.status !== "playing") return "";
+  return `<div class="card wide event-result"><h2>颱風突發狀況結果</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>結果</th></tr>${z.players.map(x => `<tr><td>${esc(x.name)}</td><td>${eventResultText(x)}</td></tr>`).join("")}</table></div></div>`;
+}
 function hostView() {
   const p = state.players;
   const active = p.filter(x => x.joined);
   let content = `<div class="topline"><div><div class="muted">老師控制台 · 房間代碼</div><div class="code">${esc(state.code)}</div></div><div class="stat">${state.round}/9 回合</div></div>`;
   if (state.status === "lobby") content += `<div class="card"><h2>等待學生加入（已加入 ${active.length} / 6 組）</h2><div class="grid">${p.map(x => `<div class="card"><h3>${x.id} 組</h3><b>${esc(x.name)}</b><p class="${x.joined ? 'submitted' : 'waiting'}">${x.joined ? '● 已加入' : '○ 等待加入'}</p></div>`).join("")}</div><p class="muted">未滿六組也可以開始；未加入的組別不會參與遊戲。</p><button id="start" class="primary" ${active.length === 0 ? 'disabled' : ''}>${active.length === 0 ? '至少一組加入後才能開始' : `開始遊戲（${active.length} 組參加）`}</button></div>`;
-  if (state.status === "playing") content += `<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${active.filter(x => x.submitted).length} / ${active.length}</div></div><div class="card wide"><h2>參賽組別漁場即時狀態</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted ? 'submitted' : 'waiting'}">${x.submitted ? '已鎖定' : '決策中'}</td></tr>`).join("")}</table></div></div></div>`;
+  if (state.status === "emergency") content += `<div class="card emergency"><h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2><p class="muted">第 ${state.round} 天即將開始，各組正在選擇：花費 50 元修築圍欄留住魚，或不必理會（隨機損失 2～6 隻魚，最少保留 2 隻）。全部選完或倒數結束後開始捕魚。</p><div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div><div class="table-wrap"><table class="table"><tr><th>組別</th><th>選擇狀態</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td class="${x.eventChosen ? 'submitted' : 'waiting'}">${x.eventChosen ? '已選擇' : '尚未選擇'}</td></tr>`).join("")}</table></div></div>`;
+  if (state.status === "playing") content += hostEventResultBanner() + `<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${active.filter(x => x.submitted).length} / ${active.length}</div></div><div class="card wide"><h2>參賽組別漁場即時狀態</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted ? 'submitted' : 'waiting'}">${x.submitted ? '已鎖定' : '決策中'}</td></tr>`).join("")}</table></div></div></div>`;
   if (state.status === "result") content += resultView(true);
   if (state.status === "finished") content += finalView(true);
   return content;
@@ -345,7 +427,23 @@ function playerView() {
   <div class="grid"><div><div class="muted">目前魚群</div><div class="stat">${p.fish} 隻</div></div>
   <div><div class="muted">累積金幣</div><div class="stat">${p.gold}</div></div></div></div>`;
   if (state.status === "lobby") body += `<div class="card wide"><h2>等待老師開始遊戲</h2><p>房間：${esc(state.code)} · ${esc(p.name)}</p></div>`;
+  if (state.status === "emergency") {
+    const chosen = !!p.eventChosen;
+    const mine = myEventRound === state.round ? myEventChoice : null;
+    body += `<div class="card wide emergency"><h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2>
+    <div class="grid"><div><div class="muted">目前金幣</div><div class="stat">${p.gold}</div></div>
+    <div><div class="muted">目前魚數量</div><div class="stat">${p.fish} 隻</div></div></div>
+    <div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div>
+    <div class="event-options">
+      <button id="eventFence" class="event-option" ${chosen || p.gold < 50 ? 'disabled' : ''}>1. 花費 50 元修築圍欄留住魚${p.gold < 50 ? '（金幣不足 50 元）' : ''}</button>
+      <button id="eventIgnore" class="event-option" ${chosen ? 'disabled' : ''}>2. 不必理會（隨機損失 2～6 隻魚，最少保留 2 隻）</button>
+    </div>
+    <p class="muted">${chosen ? `已鎖定選擇${mine === "fence" ? '：修築圍欄' : mine === "ignore" ? '：不必理會' : ''}，等待其他組或倒數結束。選擇後不可更改。` : '請在倒數結束前選擇；逾時未選擇將自動視為不必理會。選擇後不可更改。'}</p></div>`;
+  }
   if (state.status === "playing") {
+    const z = state.eventResults;
+    const mine = z && z.round === state.round ? z.players.find(x => x.id === groupId) : null;
+    if (mine) body += `<div class="card wide event-result"><h2>颱風突發狀況結果</h2><p class="stat">${eventResultText(mine)}</p></div>`;
     if (draftRound !== state.round) { draftRound = state.round; draftCatch = ""; }
     const shownAmount = p.submitted ? p.catch : draftCatch;
     body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在所有參賽組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="${shownAmount}" placeholder="0" ${p.submitted ? 'disabled' : ''}><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? `已鎖定提交：捕撈 ${p.catch} 隻` : '確認捕撈數量'}</button><p class="muted">${p.submitted ? `已提交捕撈 ${p.catch} 隻，等待其他組。提交後不可修改。` : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
@@ -366,10 +464,23 @@ function bindHost() {
   const s = $("start");
   if (s) s.onclick = () => { ensureMusic(); socket.emit("host:start", roomCode, res => { if (!res.ok) alert(res.error); }); };
   const n = $("next");
-  if (n) n.onclick = () => { ensureMusic(); socket.emit("host:next", roomCode, res => { if (!res.ok) alert(res.error); }); };
+  if (n) n.onclick = () => { try { ensureAudio(); } catch (e) {} ensureMusic(); socket.emit("host:next", roomCode, res => { if (!res.ok) alert(res.error); }); };
   bindFinal();
 }
 function bindPlayer() {
+  const chooseEvent = choice => {
+    const fence = $("eventFence"), ignore = $("eventIgnore");
+    if (fence) fence.disabled = true;
+    if (ignore) ignore.disabled = true;
+    myEventChoice = choice; myEventRound = state.round;
+    socket.emit("player:event-choice", choice, res => {
+      if (!res.ok) { myEventChoice = null; myEventRound = null; alert(res.error); render(); }
+    });
+  };
+  const fence = $("eventFence");
+  if (fence) fence.onclick = () => chooseEvent("fence");
+  const ignore = $("eventIgnore");
+  if (ignore) ignore.onclick = () => chooseEvent("ignore");
   const input = $("amount");
   if (input) input.oninput = () => { draftCatch = input.value; draftRound = state.round; };
   const b = $("submit");

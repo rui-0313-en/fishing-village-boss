@@ -10,3 +10,12 @@ main{max-width:1100px;margin:auto;padding:24px 18px 60px;position:relative}heade
 @keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 @media(max-width:720px){.fishpond{height:160px}.final-table th,.final-table td{font-size:14px;padding:9px 5px}}
 .own-result{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin:14px 0}
+.emergency{border:2px solid #ff5a5a;background:linear-gradient(145deg,#3d1620,#24101c)}
+.emergency-title{color:#ff5a5a;text-align:center;font-size:clamp(22px,4vw,34px);font-weight:900;margin:6px 0 14px}
+.timer.danger{color:#ff4040}
+.emergency .bar>i{background:#ff4040}
+.event-options{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.event-option{padding:18px 14px;font-size:17px;line-height:1.5}
+.event-option:disabled{background:#3a3f44;border-color:#555c63;color:#9aa3ab;opacity:.65;cursor:not-allowed;filter:grayscale(1)}
+.event-result{border:2px solid #ff8a5a;background:linear-gradient(145deg,#3a2418,#241610)}
+@media(max-width:720px){.event-options{grid-template-columns:1fr}}
