@@ -351,11 +351,23 @@ function render() {
 }
 
 function eventResultText(x) {
+  if (x.type === "clean" || x.type === "skip") {
+    const parts = [];
+    if (x.cost > 0) parts.push(`扣 ${x.cost} 元`);
+    if (x.loss > 0) parts.push(`損失 ${x.loss} 隻魚`);
+    return parts.length ? parts.join("＋") : "沒有扣錢，也沒有損失魚";
+  }
   return x.type === "fence" ? `已花費 ${x.cost} 元修築漁具` : `颱風損失 ${x.loss} 隻魚`;
+}
+function garbageSummary(z) {
+  return `共有 ${z.contributors} 組出錢，清理${z.success ? '成功' : '失敗'}（至少需要 ${z.threshold} 組）`;
 }
 function hostEventResultBanner() {
   const z = state.eventResults;
   if (!z || z.round !== state.round || state.status !== "playing") return "";
+  if (z.eventType === "garbage") {
+    return `<div class="card wide event-result"><h2>大量垃圾清理結果</h2><p class="stat">${garbageSummary(z)}</p><div class="table-wrap"><table class="table"><tr><th>組別</th><th>選擇</th><th>結果</th></tr>${z.players.map(x => `<tr><td>${esc(x.name)}</td><td>${x.type === "clean" ? '花費 30 元一起清理垃圾' : '不出錢'}</td><td>${eventResultText(x)}</td></tr>`).join("")}</table></div></div>`;
+  }
   return `<div class="card wide event-result"><h2>颱風突發狀況結果</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>結果</th></tr>${z.players.map(x => `<tr><td>${esc(x.name)}</td><td>${eventResultText(x)}</td></tr>`).join("")}</table></div></div>`;
 }
 function hostView() {
@@ -363,7 +375,13 @@ function hostView() {
   const active = p.filter(x => x.joined);
   let content = `<div class="topline"><div><div class="muted">老師控制台 · 房間代碼</div><div class="code">${esc(state.code)}</div></div><div class="stat">${state.round}/9 回合</div></div>`;
   if (state.status === "lobby") content += `<div class="card"><h2>等待學生加入（已加入 ${active.length} / 6 組）</h2><div class="grid">${p.map(x => `<div class="card"><h3>${x.id} 組</h3><b>${esc(x.name)}</b><p class="${x.joined ? 'submitted' : 'waiting'}">${x.joined ? '● 已加入' : '○ 等待加入'}</p></div>`).join("")}</div><p class="muted">未滿六組也可以開始；未加入的組別不會參與遊戲。</p><button id="start" class="primary" ${active.length === 0 ? 'disabled' : ''}>${active.length === 0 ? '至少一組加入後才能開始' : `開始遊戲（${active.length} 組參加）`}</button></div>`;
-  if (state.status === "emergency") content += `<div class="card emergency"><h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2><p class="muted">第 ${state.round} 天即將開始，各組正在選擇：花費 50 元修築漁具，或不必理會（隨機損失 2～6 隻魚，最少保留 2 隻）。全部選完或倒數結束後開始捕魚。</p><div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div><div class="table-wrap"><table class="table"><tr><th>組別</th><th>選擇狀態</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td class="${x.eventChosen ? 'submitted' : 'waiting'}">${x.eventChosen ? '已選擇' : '尚未選擇'}</td></tr>`).join("")}</table></div></div>`;
+  if (state.status === "emergency") {
+    const garbage = state.eventType === "garbage";
+    const heading = garbage
+      ? `<h2 class="emergency-title">!!突發狀況，海面出現大量垃圾!!</h2><p class="emergency-subtitle">至少一半的組要一起清理，才能清理成功</p><p class="emergency-warning">清理失敗：全組扣 30 元＋損失 3 條魚</p><p class="muted">第 ${state.round} 天即將開始，各組正在選擇：花費 30 元一起清理垃圾，或不出錢。全部選完或倒數結束後開始捕魚。</p>`
+      : `<h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2><p class="muted">第 ${state.round} 天即將開始，各組正在選擇：花費 50 元修築漁具，或不必理會（隨機損失 2～6 隻魚，最少保留 2 隻）。全部選完或倒數結束後開始捕魚。</p>`;
+    content += `<div class="card emergency">${heading}<div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div><div class="table-wrap"><table class="table"><tr><th>組別</th><th>選擇狀態</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td class="${x.eventChosen ? 'submitted' : 'waiting'}">${x.eventChosen ? '已選擇' : '尚未選擇'}</td></tr>`).join("")}</table></div></div>`;
+  }
   if (state.status === "playing") content += hostEventResultBanner() + `<div class="grid"><div class="card"><div class="muted">當前回合</div><div class="stat">DAY ${state.round} / 09</div></div><div class="card"><div class="muted">倒數時間</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div></div><div class="card"><div class="muted">已提交</div><div class="stat">${active.filter(x => x.submitted).length} / ${active.length}</div></div><div class="card wide"><h2>參賽組別漁場即時狀態</h2><div class="table-wrap"><table class="table"><tr><th>組別</th><th>魚群</th><th>累積金幣</th><th>提交</th></tr>${active.map(x => `<tr><td>${esc(x.name)}</td><td>${x.fish}</td><td>${x.gold}</td><td class="${x.submitted ? 'submitted' : 'waiting'}">${x.submitted ? '已鎖定' : '決策中'}</td></tr>`).join("")}</table></div></div></div>`;
   if (state.status === "result") content += resultView(true);
   if (state.status === "finished") content += finalView(true);
@@ -430,20 +448,28 @@ function playerView() {
   if (state.status === "emergency") {
     const chosen = !!p.eventChosen;
     const mine = myEventRound === state.round ? myEventChoice : null;
-    body += `<div class="card wide emergency"><h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2>
+    const garbage = state.eventType === "garbage";
+    const labels = { fence: "修築漁具", ignore: "不必理會", clean: "一起清理垃圾", skip: "不出錢" };
+    const heading = garbage
+      ? `<h2 class="emergency-title">!!突發狀況，海面出現大量垃圾!!</h2><p class="emergency-subtitle">至少一半的組要一起清理，才能清理成功</p><p class="emergency-warning">清理失敗：全組扣 30 元＋損失 3 條魚</p>`
+      : `<h2 class="emergency-title">!!突發狀況，颱風來襲魚都被嚇跑了!!</h2>`;
+    const options = garbage
+      ? `<button id="eventOption1" data-choice="clean" class="event-option" ${chosen || p.gold < 30 ? 'disabled' : ''}>1. 花費 30 元一起清理垃圾${p.gold < 30 ? '（金幣不足 30 元）' : ''}</button>
+      <button id="eventOption2" data-choice="skip" class="event-option" ${chosen ? 'disabled' : ''}>2. 不出錢</button>`
+      : `<button id="eventOption1" data-choice="fence" class="event-option" ${chosen || p.gold < 50 ? 'disabled' : ''}>1. 花費 50 元修築漁具${p.gold < 50 ? '（金幣不足 50 元）' : ''}</button>
+      <button id="eventOption2" data-choice="ignore" class="event-option" ${chosen ? 'disabled' : ''}>2. 不必理會(隨機損失2~6條魚)</button>`;
+    body += `<div class="card wide emergency">${heading}
     <div class="grid"><div><div class="muted">目前金幣</div><div class="stat">${p.gold}</div></div>
     <div><div class="muted">目前魚數量</div><div class="stat">${p.fish} 隻</div></div></div>
     <div class="timer danger" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 15 * 100}%"></i></div>
-    <div class="event-options">
-      <button id="eventFence" class="event-option" ${chosen || p.gold < 50 ? 'disabled' : ''}>1. 花費 50 元修築漁具${p.gold < 50 ? '（金幣不足 50 元）' : ''}</button>
-      <button id="eventIgnore" class="event-option" ${chosen ? 'disabled' : ''}>2. 不必理會(隨機損失2~6條魚)</button>
-    </div>
-    <p class="muted">${chosen ? `已鎖定選擇${mine === "fence" ? '：修築漁具' : mine === "ignore" ? '：不必理會' : ''}，等待其他組或倒數結束。選擇後不可更改。` : '請在倒數結束前選擇；逾時未選擇將自動視為不必理會。選擇後不可更改。'}</p></div>`;
+    <div class="event-options">${options}</div>
+    <p class="muted">${chosen ? `已鎖定選擇${labels[mine] ? '：' + labels[mine] : ''}，等待其他組或倒數結束。選擇後不可更改。` : garbage ? '請在倒數結束前選擇；逾時未選擇將自動視為不出錢。選擇後不可更改。' : '請在倒數結束前選擇；逾時未選擇將自動視為不必理會。選擇後不可更改。'}</p></div>`;
   }
   if (state.status === "playing") {
     const z = state.eventResults;
     const mine = z && z.round === state.round ? z.players.find(x => x.id === groupId) : null;
-    if (mine) body += `<div class="card wide event-result"><h2>颱風突發狀況結果</h2><p class="stat">${eventResultText(mine)}</p></div>`;
+    if (mine && z.eventType === "garbage") body += `<div class="card wide event-result"><h2>大量垃圾清理結果</h2><p class="stat">${garbageSummary(z)}</p><p class="stat">你這組：${eventResultText(mine)}</p></div>`;
+    else if (mine) body += `<div class="card wide event-result"><h2>颱風突發狀況結果</h2><p class="stat">${eventResultText(mine)}</p></div>`;
     if (draftRound !== state.round) { draftRound = state.round; draftCatch = ""; }
     const shownAmount = p.submitted ? p.catch : draftCatch;
     body += `<div class="card"><div class="muted">捕撈決策倒數</div><div class="timer" id="timer">${timerText()}</div><div class="bar"><i id="progress" style="width:${timerText() / 30 * 100}%"></i></div><p class="muted">市場價格將在所有參賽組提交後公布</p><label>今天要捕撈幾隻？（0～${p.fish}）</label><div class="catchrow"><input id="amount" type="number" min="0" max="${p.fish}" value="${shownAmount}" placeholder="0" ${p.submitted ? 'disabled' : ''}><span>隻</span></div><button id="submit" class="primary" ${p.submitted ? 'disabled' : ''}>${p.submitted ? `已鎖定提交：捕撈 ${p.catch} 隻` : '確認捕撈數量'}</button><p class="muted">${p.submitted ? `已提交捕撈 ${p.catch} 隻，等待其他組。提交後不可修改。` : '未提交且時間到，系統將自動視為捕撈 0 隻。'}</p></div>`;
@@ -469,18 +495,16 @@ function bindHost() {
 }
 function bindPlayer() {
   const chooseEvent = choice => {
-    const fence = $("eventFence"), ignore = $("eventIgnore");
-    if (fence) fence.disabled = true;
-    if (ignore) ignore.disabled = true;
+    ["eventOption1", "eventOption2"].forEach(id => { const b = $(id); if (b) b.disabled = true; });
     myEventChoice = choice; myEventRound = state.round;
     socket.emit("player:event-choice", choice, res => {
       if (!res.ok) { myEventChoice = null; myEventRound = null; alert(res.error); render(); }
     });
   };
-  const fence = $("eventFence");
-  if (fence) fence.onclick = () => chooseEvent("fence");
-  const ignore = $("eventIgnore");
-  if (ignore) ignore.onclick = () => chooseEvent("ignore");
+  ["eventOption1", "eventOption2"].forEach(id => {
+    const b = $(id);
+    if (b) b.onclick = () => chooseEvent(b.dataset.choice);
+  });
   const input = $("amount");
   if (input) input.oninput = () => { draftCatch = input.value; draftRound = state.round; };
   const b = $("submit");
