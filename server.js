@@ -96,7 +96,7 @@ io.on("connection",socket=>{
    const p=r.players[id-1];if(!p||!p.joined){ack&&ack({ok:false,error:"組別不存在"});return;}
    if(p.eventChoice){ack&&ack({ok:false,error:"已選擇，選擇後不可更改"});return;}
    if(choice!=="fence"&&choice!=="ignore"){ack&&ack({ok:false,error:"選項錯誤"});return;}
-   if(choice==="fence"&&p.gold<EVENT_COST){ack&&ack({ok:false,error:"金幣不足 50 元，無法修築圍欄"});return;}
+   if(choice==="fence"&&p.gold<EVENT_COST){ack&&ack({ok:false,error:"金幣不足 50 元，無法修築漁具"});return;}
    p.eventChoice=choice;emit(r);
    ack&&ack({ok:true});if(r.players.filter(x=>x.joined).every(x=>x.eventChoice))finishEmergency(r);
  });
